@@ -1,5 +1,13 @@
 ## Changelog
 
+### 0.7.7
+
+- Learn enemy portraits from observed target/mouseover units and save their model IDs locally, without a bundled NPC database.
+- Restore learned portraits after reload, keep generic icons for unknown enemies, and defer bar changes during combat.
+- Middle-click an enemy icon to toggle quest priority; right-click to hide a quest until reload or login.
+- Offer a quest picker for enemies shared by multiple quests, preserving unrelated quests.
+- Open settings from the handle with middle-click to restore hidden quests, and keep combat targeting unchanged.
+
 ### 0.7.5
 
 - Defer world map pin updates during combat to avoid protected `SetPassThroughButtons()` calls from MapCanvas.

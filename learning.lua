@@ -1,6 +1,8 @@
 local _, NS = ...
 local cache, eventFrame
 local pending = {}
+local portraits
+local portraitModels = {}
 
 local function Secret(value)
     return issecretvalue and issecretvalue(value)
@@ -20,6 +22,75 @@ end
 local function ValidName(name)
     return not Secret(name) and type(name) == "string" and name ~= ""
         and #name <= 150 and not name:find("[\r\n%[%];|]")
+end
+
+local function ValidDisplayID(value)
+    return not Secret(value) and type(value) == "number" and value > 0
+        and value < 2147483648 and value == math.floor(value)
+end
+
+function NS.ApplyTargetPortrait(button, name)
+    local portrait = portraits and portraits[name]
+    if type(portrait) ~= "table" or not ValidDisplayID(portrait.displayID)
+        or not SetPortraitTextureFromCreatureDisplayID then return end
+    local ok = pcall(SetPortraitTextureFromCreatureDisplayID, button:GetNormalTexture(), portrait.displayID)
+    if not ok then button:SetNormalTexture(132212) end
+end
+
+local function SavePortrait(model)
+    local request = model.questerPortraitRequest
+    if not request or UnitGUID(request.unit) ~= request.guid then return false end
+    local displayID = model:GetDisplayInfo()
+    if not ValidDisplayID(displayID) then return false end
+    local previous = request.cache[request.name]
+    if type(previous) == "table" and previous.displayID == displayID and previous.npcID == request.npcID then
+        return false
+    end
+    request.cache[request.name] = { npcID = request.npcID, displayID = displayID }
+    request.changed = true
+    if NS.Refresh then NS.Refresh() end
+    return true
+end
+
+local function CapturePortrait(unit, recognized)
+    if not portraits or not SetPortraitTextureFromCreatureDisplayID
+        or not UnitExists(unit) or UnitIsPlayer(unit) or not UnitCanAttack("player", unit) then return false end
+    local guid, name = UnitGUID(unit), UnitName(unit)
+    if Secret(guid) or type(guid) ~= "string" or not ValidName(name) then return false end
+    local npcID = tonumber(guid:match("^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)%-"))
+    if not npcID then return false end
+    if not recognized then
+        for _, row in ipairs(NS.lastRows or {}) do
+            if not row.finished and row.name == name then recognized = true; break end
+        end
+    end
+    if not recognized then return false end
+    local model = portraitModels[unit]
+    if model == false then return false end
+    if not model then
+        model = CreateFrame("PlayerModel", nil, UIParent)
+        if not model.SetUnit or not model.GetDisplayInfo or not model.ClearModel then
+            portraitModels[unit] = false
+            return false
+        end
+        model:Hide()
+        model:SetScript("OnModelLoaded", function(self) pcall(SavePortrait, self) end)
+        portraitModels[unit] = model
+    end
+    -- Clear the previous model before reading a new unit, including delayed loads.
+    model.questerPortraitRequest = nil
+    model:ClearModel()
+    local request = { unit = unit, guid = guid, name = name, npcID = npcID, cache = portraits }
+    model.questerPortraitRequest = request
+    if model:SetUnit(unit) == false then model.questerPortraitRequest = nil; return false end
+    SavePortrait(model)
+    return request.changed or false
+end
+
+function NS.LearnPortrait(unit, recognized)
+    -- Restricted unit/model values must never interrupt quest learning.
+    local ok, changed = pcall(CapturePortrait, unit, recognized)
+    return ok and changed or false
 end
 
 local function IsOpen(objective)
@@ -91,10 +162,10 @@ local function Observe(unit)
 end
 
 function NS.LearnUnit(unit)
-    if not cache or not C_TooltipInfo or not C_TooltipInfo.GetUnit then return false end
+    if not cache or not C_TooltipInfo or not C_TooltipInfo.GetUnit then return NS.LearnPortrait(unit) end
     -- Beta APIs can return restricted data: discard the observation, never infer a match.
     local ok, observations = pcall(Observe, unit)
-    if not ok then return false end
+    if not ok then return NS.LearnPortrait(unit) end
     local changed = false
     for _, observation in ipairs(observations) do
         local quest = cache[observation.questID]
@@ -107,7 +178,8 @@ function NS.LearnUnit(unit)
         end
     end
     if changed and NS.Refresh then NS.Refresh() end
-    return changed
+    local portraitChanged = NS.LearnPortrait(unit, #observations > 0)
+    return changed or portraitChanged
 end
 
 local function QueueUnit(unit)
@@ -126,14 +198,20 @@ function NS.InitLearning()
     local bucket = "v1:" .. tostring(interface) .. ":" .. tostring(build) .. ":" .. GetLocale()
     if type(QuesterDB.learnedTargets[bucket]) ~= "table" then QuesterDB.learnedTargets[bucket] = {} end
     cache = QuesterDB.learnedTargets[bucket]
-    if eventFrame or not C_TooltipInfo or not C_TooltipInfo.GetUnit then return end
+    if type(QuesterDB.learnedPortraits) ~= "table" then QuesterDB.learnedPortraits = {} end
+    if type(QuesterDB.learnedPortraits[bucket]) ~= "table" then QuesterDB.learnedPortraits[bucket] = {} end
+    portraits = QuesterDB.learnedPortraits[bucket]
+    if eventFrame then return end
     eventFrame = CreateFrame("Frame")
-    eventFrame:SetScript("OnEvent", function(_, event)
-        if event == "UPDATE_MOUSEOVER_UNIT" then QueueUnit("mouseover")
-        elseif event == "PLAYER_TARGET_CHANGED" then QueueUnit("target")
+    eventFrame:SetScript("OnEvent", function(_, event, unit)
+        if event == "UNIT_PORTRAIT_UPDATE" or event == "UNIT_MODEL_CHANGED" then
+            if unit == "target" or unit == "mouseover" then NS.LearnPortrait(unit) end
+        elseif event == "UPDATE_MOUSEOVER_UNIT" then NS.LearnPortrait("mouseover"); QueueUnit("mouseover")
+        elseif event == "PLAYER_TARGET_CHANGED" then NS.LearnPortrait("target"); QueueUnit("target")
         else QueueUnit("target"); QueueUnit("mouseover") end
     end)
-    for _, event in ipairs({ "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "PLAYER_LOGIN", "QUEST_LOG_UPDATE" }) do
+    for _, event in ipairs({ "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "PLAYER_LOGIN", "QUEST_LOG_UPDATE",
+        "UNIT_PORTRAIT_UPDATE", "UNIT_MODEL_CHANGED" }) do
         eventFrame:RegisterEvent(event)
     end
 end

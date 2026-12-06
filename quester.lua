@@ -4,6 +4,18 @@ local macroName = "QuesterTarget"
 local queued, ready, slotWarning = false, false, false
 local targetCount, omitted = 0, 0
 local questReadiness
+local sessionHiddenQuests = {}
+
+function NS.IsQuestHidden(key)
+    return QuesterDB.hiddenQuests[key] or sessionHiddenQuests[key]
+end
+
+function NS.GetHiddenQuests()
+    local hidden = {}
+    for key, title in pairs(QuesterDB.hiddenQuests or {}) do hidden[key] = title end
+    for key, title in pairs(sessionHiddenQuests) do hidden[key] = title end
+    return hidden
+end
 
 local function Print(message)
     DEFAULT_CHAT_FRAME:AddMessage("|cffffff00Quester:|r " .. message)
@@ -78,7 +90,7 @@ local function CollectTargets(includeHidden)
         local key = QuestKey(questID, title)
         quests[#quests + 1] = { key = key, title = title or "Quest",
             complete = complete == true or complete == 1 }
-        return includeHidden or not QuesterDB.hiddenQuests[key]
+        return includeHidden or not NS.IsQuestHidden(key)
     end
     local function AddQuestItem(index, title, questID, complete)
         -- Forever retains this index-based API alongside C_QuestLog. Feature-test
@@ -312,6 +324,31 @@ end
 
 NS.Refresh = ScheduleUpdate
 
+function NS.ManageBarQuest(quest, action)
+    if InCombatLockdown() then
+        Print("Quest bar actions are unavailable during combat.")
+        return
+    end
+    local key = QuestKey(quest.questID, quest.title)
+    if not key then return end
+    if action == "priority" then
+        local priority = QuesterDB.priorityQuest
+        if priority and QuestKey(priority.id, priority.title) == key then
+            QuesterDB.priorityQuest = nil
+            Print("Quest priority cleared.")
+        else
+            QuesterDB.priorityQuest = { id = type(key) == "number" and key or nil, title = quest.title }
+            Print("Prioritized quest: " .. quest.title)
+        end
+    elseif action == "hide" then
+        sessionHiddenQuests[key] = quest.title
+        Print("Quest hidden until reload/logout: " .. quest.title .. ". Restore via /quester settings.")
+    else
+        return
+    end
+    ScheduleUpdate()
+end
+
 frame:SetScript("OnEvent", function(_, event, name, ...)
     if event == "ADDON_LOADED" then
         if name ~= addonName then return end
@@ -367,24 +404,25 @@ SlashCmdList.QUESTER = function(input)
         local active = {}
         for _, quest in ipairs(quests or {}) do
             active[quest.key] = true
-            Print((QuesterDB.hiddenQuests[quest.key] and "[hidden] " or "")
+            Print((NS.IsQuestHidden(quest.key) and "[hidden] " or "")
                 .. quest.title .. (type(quest.key) == "number" and " [" .. quest.key .. "]" or ""))
         end
         -- Saved exclusions remain manageable after a quest is abandoned.
-        for key, title in pairs(QuesterDB.hiddenQuests) do
+        for key, title in pairs(NS.GetHiddenQuests()) do
             if not active[key] then
                 Print("[hidden] " .. title .. (type(key) == "number" and " [" .. key .. "]" or ""))
             end
         end
     elseif command == "hidden clear" then
         QuesterDB.hiddenQuests = {}
+        sessionHiddenQuests = {}
         ScheduleUpdate()
         Print("All hidden quests restored.")
     elseif command:match("^hide%s+") or command:match("^show%s+") then
         local action, query = command:match("^(%a+)%s+(.+)$")
         local key, title
         if action == "show" then
-            for savedKey, savedTitle in pairs(QuesterDB.hiddenQuests) do
+            for savedKey, savedTitle in pairs(NS.GetHiddenQuests()) do
                 if tostring(savedKey):lower() == query or savedTitle:lower() == query then
                     key, title = savedKey, savedTitle
                     break
@@ -402,6 +440,7 @@ SlashCmdList.QUESTER = function(input)
         end
         if not key then Print("Quest not found. /quester hidden lists available quests."); return end
         QuesterDB.hiddenQuests[key] = action == "hide" and title or nil
+        sessionHiddenQuests[key] = nil
         ScheduleUpdate()
         Print((action == "hide" and "Quest hidden: " or "Quest restored: ") .. title)
     elseif command == "resume" then

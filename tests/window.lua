@@ -1,5 +1,5 @@
 -- Frame simulation verifies secure button configuration and combat deferral.
-local frames, buttons, combat = {}, {}, false
+local frames, buttons, created, combat = {}, {}, {}, false
 local methods = {}
 local function object(name)
     local value = setmetatable({ scripts = {}, attributes = {}, shown = true, name = name }, { __index = methods })
@@ -9,7 +9,7 @@ end
 for _, method in ipairs({ 'SetFrameStrata', 'SetClampedToScreen', 'SetMovable',
     'RegisterForDrag', 'RegisterForClicks', 'SetPoint', 'ClearAllPoints',
     'SetNormalTexture', 'SetHighlightTexture', 'StartMoving', 'StopMovingOrSizing',
-    'SetBackdrop', 'SetBackdropColor', 'SetBackdropBorderColor', 'SetColorTexture' }) do
+    'SetBackdrop', 'SetBackdropColor', 'SetBackdropBorderColor', 'SetColorTexture', 'RegisterEvent' }) do
     methods[method] = function() assert(not combat, 'protected mutation in combat: ' .. method) end
 end
 function methods:SetSize(width, height)
@@ -25,20 +25,29 @@ function methods:SetAttribute(key, value)
     assert(not combat); self.attributes[key] = value
 end
 function methods:SetScript(event, callback) self.scripts[event] = callback end
+function methods:HookScript(event, callback) self.scripts[event] = callback end
+function methods:GetEffectiveScale() return 1 end
 function methods:SetText(text) self.text = text end
 function methods:GetCenter() return 500, 400 end
 function methods:Show() assert(not combat); self.shown = true end
-function methods:Hide() assert(not combat); self.shown = false end
+function methods:Hide()
+    assert(not combat or self.name == 'QuesterQuestMenu')
+    self.shown = false
+end
 function methods:CreateFontString() return object() end
 function methods:CreateTexture() return object() end
-function CreateFrame(_, name, _, template)
+function CreateFrame(_, name, parent, template)
     assert(not combat)
     local frame = object(name)
+    frame.parent = parent
+    created[#created + 1] = frame
     if template == 'SecureActionButtonTemplate' then buttons[#buttons + 1] = frame end
     return frame
 end
 function InCombatLockdown() return combat end
 UIParent = object()
+UISpecialFrames = {}
+function GetCursorPosition() return 500, 400 end
 QuesterDB = {}
 local NS = {}
 assert(loadfile('window.lua'))('Quester', NS)
@@ -167,6 +176,45 @@ assert(itemButton.shown and frames.QuesterWindow.width == 62)
 NS.ToggleCollapsed(); assert(not itemButton.shown)
 NS.ToggleCollapsed(); assert(itemButton.shown and itemButton.attributes.item1 == 'item:123')
 print('PASS: secure item action, tooltip, shared layout, combat deferral, removal and item-only collapse')
+
+-- Management uses PostClick without replacing the secure OnClick handler.
+local managed = {}
+NS.ManageBarQuest = function(quest, action)
+    managed[#managed + 1] = { quest = quest, action = action, combat = combat }
+end
+NS.Render({{name = 'Wolf', title = 'Hunt', questID = 1}}, 'Clicks')
+local targetButton = buttons[1]
+assert(not targetButton.scripts.OnClick and targetButton.scripts.PostClick)
+targetButton.scripts.PostClick(targetButton, 'LeftButton', false)
+targetButton.scripts.PostClick(targetButton, 'MiddleButton', true)
+assert(#managed == 0)
+targetButton.scripts.PostClick(targetButton, 'MiddleButton', false)
+assert(#managed == 1 and managed[1].quest.questID == 1 and managed[1].action == 'priority')
+targetButton.scripts.PostClick(targetButton, 'RightButton', false)
+assert(#managed == 2 and managed[2].action == 'hide')
+NS.Render({
+    {name = 'Wolf', title = 'First', questID = 1},
+    {name = 'Wolf', title = 'First', questID = 1},
+    {name = 'Wolf', title = 'Second', questID = 2},
+}, 'Shared')
+targetButton.scripts.PostClick(targetButton, 'RightButton', false)
+local menu = frames.QuesterQuestMenu
+assert(menu.shown and menu.height == 120 and #managed == 2, 'shared icon must select one deduplicated quest')
+for _, frame in ipairs(created) do
+    if frame.parent == menu and frame.text == 'Second [2]' then
+        frame.scripts.OnClick()
+    end
+end
+assert(#managed == 3 and managed[3].quest.questID == 2 and managed[3].action == 'hide' and not menu.shown)
+targetButton.scripts.PostClick(targetButton, 'MiddleButton', false)
+assert(menu.shown)
+combat = true
+menu.scripts.OnEvent(menu, 'PLAYER_REGEN_DISABLED')
+assert(not menu.shown, 'independent menu closes safely when combat starts')
+targetButton.scripts.PostClick(targetButton, 'MiddleButton', false)
+assert(#managed == 4 and managed[4].combat and not menu.shown)
+combat = false
+print('PASS: single release action, preserved secure handler, specific quest selection and combat menu cleanup')
 
 -- Fresh sessions restore both legacy center offsets and saved top-left offsets.
 methods.SetScript = function(self, event, callback)

@@ -82,6 +82,10 @@ First Use
 
 Use /quester priority to list active quests, /quester priority <exact quest name or ID> to prioritize one, and /quester priority clear to restore quest log order. The priority is saved account-wide. Prioritized enemies appear first in both the bar and macro, and their icon numbers have an asterisk. Icon progress shows the sum of known counters for that enemy across its unfinished objectives; individual counters remain visible in tooltips.
 
+Middle-click an enemy icon to toggle its quest's priority. Right-click an enemy icon to hide its quest until the next UI reload or login. If the enemy belongs to multiple quests, select the specific quest from the small menu; other quests remain visible. These actions are unavailable during combat. Left-click continues to target the enemy. Middle-click the three-dot handle to open settings, where **Show** or **Show all quests** restores hidden quests immediately. `/quester show <name/ID>` and `/quester hidden clear` also restore temporary exclusions. The existing `/quester hide <name/ID>` command still saves exclusions across sessions. Quest-item icons retain their existing use action.
+
+Enemy icons start with a generic image. After a quest enemy is recognized through targeting or mouseover, Quester reads its model from the game and displays its portrait. No bundled NPC database or image download is required. Learned model IDs are saved locally for subsequent sessions, separately by client build and language. Unknown enemies and clients without the required model/portrait APIs keep the generic icon. Portrait data can be learned during combat; bar changes are applied after combat ends. Because the bar groups enemies by name, enemies sharing a name use the most recently learned appearance.
+
 The macro is updated whenever quest data changes. During combat, updates are delayed until combat ends. Each click searches open enemy objectives in priority order, then quest log order and stops at the first existing living target. The previous target selection is cleared first. The macro does not start an attack.
 
 Hover over the bar handle to see objective completion counts and up to eight unfinished objectives without a detected enemy target. /quester objectives lists every unfinished objective, including collection and exploration goals. Objectives with multiple learned enemies are counted once.
@@ -141,9 +145,11 @@ In-Game Testing
 
 Open a quest giver with multiple quests, test the Shift interruption, accept an enemy quest, and test the macro. After progress, completion, or abandonment, the macro text should update accordingly. During combat, the text must remain unchanged and update once combat ends. /console scriptErrors 1 enables Lua error messages.
 
+For portraits, target or mouse over a quest enemy and check that its generic icon becomes its portrait. Reload the UI and confirm the learned portrait returns before selecting the enemy again. Prioritize a different quest to reorder the bar and verify that portraits stay with their enemy names. An unknown enemy must retain the generic icon. First encounters during combat should update the bar after combat ends. These checks still require live client validation.
+
 API reference: Blizzard QuestLog documentation and GossipInfo documentation, mirrored from Blizzard’s UI source code.
 
-The icons use protected WoW action buttons. During combat, existing icons remain clickable; changes to targets, position, or visibility are applied only afterwards. The macro and icons use the same name detection logic. If there are no enemy objectives, only the small handle remains visible. The symbols are numbered target icons, not NPC portraits.
+The icons use protected WoW action buttons. During combat, existing icons remain clickable; changes to targets, portraits, position, or visibility are applied only afterwards. The macro and icons use the same name detection logic. If there are no enemy objectives, only the small handle remains visible. Enemy icons show learned NPC portraits when available, with target numbers and objective progress overlaid.
 
 Diagnostics for Collection Quest Enemies
 

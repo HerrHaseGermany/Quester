@@ -112,6 +112,7 @@ local function Collect(displayMap, currentMap)
     local result, seen = {}, {}
     local function Add(questID, kind, id, x, y, title, observed)
         if not Valid(id, x, y) or type(questID) ~= "number" or questID <= 0
+            or (NS.IsQuestHidden and NS.IsQuestHidden(questID))
             or (QuesterDB.hiddenQuests and QuesterDB.hiddenQuests[questID]) then return end
         local key = questID .. ":" .. kind .. ":" .. id .. ":" .. x .. ":" .. y
         if seen[key] then return end

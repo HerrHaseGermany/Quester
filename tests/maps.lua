@@ -154,6 +154,11 @@ NS.UpdateMapQuests({})
 update(nil, 0.2)
 assert(#NS.mapMarkers == 1)
 QuesterDB.hiddenQuests[40] = nil
+NS.IsQuestHidden = function(id) return id == 40 end
+NS.UpdateMapQuests({})
+update(nil, 0.2)
+assert(#NS.mapMarkers == 1, "temporary exclusions suppress observed map markers too")
+NS.IsQuestHidden = nil
 NS.HandleMapEvent("QUEST_DETAIL")
 completed[40] = true
 update(nil, 0.2)

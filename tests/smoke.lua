@@ -303,6 +303,17 @@ C_QuestLog.IsComplete = nil
 owned = 1
 function GetQuestLogSpecialItemInfo() return '|Hitem:123|h[Net]|h', 456 end
 event('QUEST_LOG_UPDATE'); flush()
+local wolfQuest = {questID = 1, title = 'Wolf Hunt'}
+SlashCmdList.QUESTER('priority clear'); flush()
+NS.ManageBarQuest(wolfQuest, 'priority'); flush()
+assert(QuesterDB.priorityQuest.id == 1 and rendered[1].priority)
+NS.ManageBarQuest(wolfQuest, 'priority'); flush()
+assert(not QuesterDB.priorityQuest)
+NS.ManageBarQuest(wolfQuest, 'hide'); flush()
+assert(NS.IsQuestHidden(1) and not QuesterDB.hiddenQuests[1] and #rendered == 2)
+assert(#renderedItems[1].quests == 1 and renderedItems[1].quests[1].questID == 2)
+SlashCmdList.QUESTER('show 1'); flush()
+assert(not NS.IsQuestHidden(1) and #rendered == 3)
 SlashCmdList.QUESTER('hide Wolf Hunt'); flush()
 assert(QuesterDB.hiddenQuests[1] == 'Wolf Hunt' and #rendered == 2)
 assert(macros[1].body:find('Wolf', 1, true), 'shared enemy remains visible')
@@ -335,6 +346,28 @@ assert(QuesterDB.hiddenQuests['Bear Hunt'] and #rendered == 1 and rendered[1].na
 SlashCmdList.QUESTER('show Bear Hunt'); flush()
 assert(not next(QuesterDB.hiddenQuests) and #rendered == 2)
 print('PASS: hidden quests by ID/title, saved state, shared targets/items, combat deferral, empty objectives, inactive restoration and legacy fallback')
+
+-- Direct icon actions share the priority/filter pipeline and never save temporary hides.
+local bearQuest = { title = 'Bear Hunt' }
+SlashCmdList.QUESTER('priority clear'); flush()
+NS.ManageBarQuest(bearQuest, 'priority'); flush()
+assert(QuesterDB.priorityQuest.title == 'Bear Hunt')
+NS.ManageBarQuest(bearQuest, 'priority'); flush()
+assert(not QuesterDB.priorityQuest)
+combat = true
+NS.ManageBarQuest(bearQuest, 'priority')
+NS.ManageBarQuest(bearQuest, 'hide'); flush()
+assert(not QuesterDB.priorityQuest and not NS.IsQuestHidden('Bear Hunt'))
+combat = false
+NS.ManageBarQuest(bearQuest, 'hide'); flush()
+assert(NS.IsQuestHidden('Bear Hunt') and not next(QuesterDB.hiddenQuests))
+assert(#rendered == 1 and rendered[1].name == 'Wolf')
+SlashCmdList.QUESTER('show Bear Hunt'); flush()
+assert(not NS.IsQuestHidden('Bear Hunt') and #rendered == 2)
+NS.ManageBarQuest(bearQuest, 'hide'); flush()
+SlashCmdList.QUESTER('hidden clear'); flush()
+assert(not next(NS.GetHiddenQuests()) and #rendered == 2)
+print('PASS: direct priority toggle, temporary title-based hiding, restore, clear and combat rejection')
 
 -- Turn-in readiness comes from quest status, including quests without counters.
 C_QuestLog = {

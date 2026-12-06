@@ -153,7 +153,7 @@ function NS.InitSettings()
     local questStatus = Text("")
     updates[#updates + 1] = function()
         local count = 0
-        for _ in pairs(QuesterDB.hiddenQuests or {}) do count = count + 1 end
+        for _ in pairs(NS.GetHiddenQuests and NS.GetHiddenQuests() or QuesterDB.hiddenQuests or {}) do count = count + 1 end
         questStatus:SetText("Priority: " .. (QuesterDB.priorityQuest and QuesterDB.priorityQuest.title or "none")
             .. " · Hidden quests: " .. count)
     end

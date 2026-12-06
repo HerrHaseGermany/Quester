@@ -5,6 +5,7 @@ local itemButtons, latestItems = {}, {}
 local latestStatus = "Loading quest objectives …"
 local SIZE, GAP, COLUMNS = 30, 4, 8
 local PADDING, GRIP = 8, 12
+local questMenu, menuButtons
 
 local function Safe(text)
     -- gsub also returns a replacement count; UI calls must receive only the text.
@@ -26,6 +27,71 @@ function NS.ToggleCollapsed()
     QuesterDB.windowCollapsed = not QuesterDB.windowCollapsed
     NS.Render(latestRows, latestStatus, nil, nil, latestItems)
     GameTooltip:Hide()
+end
+
+local function ManageIconQuest(self, mouseButton, down)
+    -- Secure buttons receive both edges; perform management once on release.
+    if down or (mouseButton ~= "MiddleButton" and mouseButton ~= "RightButton") then return end
+    local action = mouseButton == "MiddleButton" and "priority" or "hide"
+    if InCombatLockdown() then
+        NS.ManageBarQuest({}, action)
+        return
+    end
+    GameTooltip:Hide()
+    if questMenu then questMenu:Hide() end
+    local quests, seen = {}, {}
+    for _, row in ipairs(self.rows or {}) do
+        local key = type(row.questID) == "number" and row.questID > 0 and row.questID or row.title
+        if key and not seen[key] then
+            seen[key] = true
+            quests[#quests + 1] = { questID = row.questID, title = row.title }
+        end
+    end
+    if #quests == 0 then return end
+    if #quests == 1 then NS.ManageBarQuest(quests[1], action); return end
+    if not questMenu then
+        -- Keep the menu independent of the protected target window.
+        questMenu = CreateFrame("Frame", "QuesterQuestMenu", UIParent, "BackdropTemplate")
+        questMenu:SetFrameStrata("DIALOG")
+        questMenu:SetClampedToScreen(true)
+        questMenu:SetBackdrop({ bgFile = "Interface/DialogFrame/UI-DialogBox-Background",
+            edgeFile = "Interface/Tooltips/UI-Tooltip-Border", edgeSize = 16,
+            insets = { left = 4, right = 4, top = 4, bottom = 4 } })
+        questMenu.title = questMenu:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        questMenu.title:SetPoint("TOPLEFT", 10, -10)
+        questMenu:RegisterEvent("PLAYER_REGEN_DISABLED")
+        questMenu:SetScript("OnEvent", function(self) self:Hide() end)
+        UISpecialFrames[#UISpecialFrames + 1] = "QuesterQuestMenu"
+        menuButtons = {}
+        local close = CreateFrame("Button", nil, questMenu, "UIPanelButtonTemplate")
+        close:SetSize(280, 22)
+        close:SetPoint("BOTTOMLEFT", 10, 10)
+        close:SetText("Cancel")
+        close:SetScript("OnClick", function() questMenu:Hide() end)
+    end
+    questMenu.title:SetText(action == "priority" and "Toggle priority for which quest?" or "Hide which quest until reload/logout?")
+    for index, quest in ipairs(quests) do
+        local button = menuButtons[index]
+        if not button then
+            button = CreateFrame("Button", nil, questMenu, "UIPanelButtonTemplate")
+            menuButtons[index] = button
+            button:SetSize(280, 24)
+            button:SetPoint("TOPLEFT", 10, -30 - (index - 1) * 26)
+        end
+        button:SetText(Safe(quest.title) .. (quest.questID and quest.questID > 0 and " [" .. quest.questID .. "]" or ""))
+        button:SetScript("OnClick", function()
+            questMenu:Hide()
+            NS.ManageBarQuest(quest, action)
+        end)
+        button:Show()
+    end
+    for index = #quests + 1, #menuButtons do menuButtons[index]:Hide() end
+    questMenu:SetSize(300, 68 + #quests * 26)
+    local x, y = GetCursorPosition()
+    local scale = UIParent:GetEffectiveScale()
+    questMenu:ClearAllPoints()
+    questMenu:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x / scale, y / scale)
+    questMenu:Show()
 end
 
 function NS.InitWindow()
@@ -60,7 +126,7 @@ function NS.InitWindow()
     handle:SetSize(GRIP, SIZE)
     handle:SetPoint("TOPLEFT", PADDING, -PADDING)
     handle:RegisterForDrag("LeftButton")
-    handle:RegisterForClicks("RightButtonUp")
+    handle:RegisterForClicks("RightButtonUp", "MiddleButtonUp")
     -- Textures avoid missing-glyph boxes in the client's font.
     for index = -1, 1 do
         local dot = handle:CreateTexture(nil, "ARTWORK")
@@ -82,7 +148,9 @@ function NS.InitWindow()
         window:SetPoint("TOPLEFT", UIParent, "CENTER", x - px, y - py)
         QuesterDB.windowPosition = { point = "TOPLEFT", x = x - px, y = y - py }
     end)
-    handle:SetScript("OnClick", NS.ToggleCollapsed)
+    handle:SetScript("OnClick", function(_, mouseButton)
+        if mouseButton == "MiddleButton" then NS.OpenSettings() else NS.ToggleCollapsed() end
+    end)
     handle:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:SetText("Quester")
@@ -106,6 +174,7 @@ function NS.InitWindow()
         GameTooltip:AddLine("All unfinished objectives: /quester objectives", 0.7, 0.7, 0.7)
         local action = QuesterDB.windowCollapsed and "expand" or "collapse"
         GameTooltip:AddLine("Drag to move · Right-click to " .. action, 0.7, 0.7, 0.7)
+        GameTooltip:AddLine("Middle-click for settings / restore hidden quests", 0.7, 0.7, 0.7)
         if InCombatLockdown() then
             GameTooltip:AddLine("Changes will be applied after combat ends.", 0.7, 0.7, 0.7)
         end
@@ -120,6 +189,7 @@ local function NewButton(index)
     button:SetSize(SIZE, SIZE)
     button:RegisterForClicks("AnyDown", "AnyUp")
     button:SetAttribute("type1", "macro")
+    button:HookScript("PostClick", ManageIconQuest)
     button:SetNormalTexture(132212)
     button:SetHighlightTexture("Interface/Buttons/ButtonHilight-Square", "ADD")
     local number = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -137,6 +207,11 @@ local function NewButton(index)
             GameTooltip:AddLine(Safe(row.text), 1, 1, 1, true)
         end
         GameTooltip:AddLine("Left-click to target this enemy", 0.7, 0.7, 0.7)
+        GameTooltip:AddLine("Middle-click to toggle quest priority", 0.7, 0.7, 0.7)
+        GameTooltip:AddLine("Right-click to hide a quest until reload/logout", 0.7, 0.7, 0.7)
+        if InCombatLockdown() then
+            GameTooltip:AddLine("Quest bar actions are unavailable during combat.", 0.7, 0.7, 0.7)
+        end
         GameTooltip:Show()
     end)
     button:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -168,6 +243,7 @@ function NS.Render(rows, status, _, _, items)
     latestRows, latestStatus, latestItems = rows, status, items or {}
     -- The parent of secure buttons is protected too: defer all layout/visibility changes.
     if InCombatLockdown() then return end
+    if questMenu then questMenu:Hide() end
     NS.InitWindow()
     local targets, byName = {}, {}
     for _, row in ipairs(rows) do
@@ -184,6 +260,9 @@ function NS.Render(rows, status, _, _, items)
         local button = buttons[index] or NewButton(index)
         buttons[index] = button
         button.targetName, button.rows = target.name, target.rows
+        -- Reused slots must never retain the previous enemy's portrait.
+        button:SetNormalTexture(132212)
+        if NS.ApplyTargetPortrait then NS.ApplyTargetPortrait(button, target.name) end
         local fulfilled, required, priority = 0, 0, false
         local seen = {}
         for _, row in ipairs(target.rows) do
